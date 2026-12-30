@@ -1,9 +1,11 @@
 import express from 'express';
 import pkg from '../package.json' with { type: 'json' };
+import { requestLogger } from './request-logger.js';
 
-export function createApp({ config }) {
+export function createApp({ config, logger }) {
   const app = express();
   app.disable('x-powered-by');
+  app.use(requestLogger(logger));
 
   app.get('/', (req, res) => {
     res.json({
@@ -34,6 +36,7 @@ export function createApp({ config }) {
       next(err);
       return;
     }
+    logger.error({ err, method: req.method, path: req.path }, 'request failed');
     // Never send the error message or stack to the caller.
     res.status(err.status || 500).json({ error: 'Request failed' });
   });
