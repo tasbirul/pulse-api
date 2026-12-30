@@ -1,11 +1,14 @@
 import express from 'express';
 import pkg from '../package.json' with { type: 'json' };
+import { createMetrics } from './metrics.js';
 import { requestLogger } from './request-logger.js';
 
 export function createApp({ config, logger }) {
   const app = express();
+  const metrics = createMetrics();
   app.disable('x-powered-by');
   app.use(requestLogger(logger));
+  app.use(metrics.middleware);
 
   app.get('/', (req, res) => {
     res.json({
@@ -17,6 +20,11 @@ export function createApp({ config, logger }) {
 
   app.get('/health', (req, res) => {
     res.json({ status: 'ok' });
+  });
+
+  app.get('/metrics', async (req, res) => {
+    res.set('Content-Type', metrics.registry.contentType);
+    res.send(await metrics.registry.metrics());
   });
 
   // Off by default. It exists to produce real 5xx errors for the monitoring demo.
