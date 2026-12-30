@@ -6,7 +6,22 @@ This README is filled in as each part is built. A section marked "Not done yet" 
 
 ## Run steps
 
-Not done yet.
+### Container image
+
+```sh
+docker build -t pulse-api:local .
+docker run --rm -p 8080:8080 pulse-api:local
+curl http://localhost:8080/health
+```
+
+Image size, built on 31 December 2026:
+
+| Platform | On disk | Compressed |
+|---|---|---|
+| linux/arm64 | 275 MB | 71 MB |
+| linux/amd64 | 269 MB | 66 MB |
+
+Run steps for Compose, AWS, Kubernetes, monitoring and the health script are not done yet.
 
 ## Architecture
 
