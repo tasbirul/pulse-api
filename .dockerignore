@@ -1,0 +1,6 @@
+# Ignore everything, then allow only what the image needs.
+# A new local file can never slip into the build by accident.
+*
+!app/package.json
+!app/package-lock.json
+!app/src
