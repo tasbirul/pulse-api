@@ -1,0 +1,27 @@
+CLAUDE.md
+
+# Node.js
+node_modules/
+coverage/
+
+# Environment files and keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Terraform state and saved plans (state can contain secrets)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+
+# Local noise
+*.log
+.DS_Store
+
+# Evidence must be committed, even when it is a .log file
+!docs/evidence/**
