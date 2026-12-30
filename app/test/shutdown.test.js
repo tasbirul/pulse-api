@@ -39,7 +39,7 @@ test('a request that outlasts the time limit is cut off', async () => {
   server.closeAllConnections();
 });
 
-test('the real process exits cleanly on SIGTERM', async (t) => {
+test('the real process exits cleanly on SIGTERM', { timeout: 10_000 }, async (t) => {
   const child = spawn(process.execPath, ['src/server.js'], {
     env: { ...process.env, PORT: '18080' },
   });
@@ -47,7 +47,13 @@ test('the real process exits cleanly on SIGTERM', async (t) => {
 
   let output = '';
   child.stdout.on('data', (chunk) => (output += chunk));
-  while (!output.includes('server started')) await sleep(20);
+  child.stderr.on('data', (chunk) => (output += chunk));
+  while (!output.includes('server started')) {
+    // Without this check, a server that crashes at startup leaves the loop running forever.
+    const running = child.exitCode === null && child.signalCode === null;
+    assert.ok(running, `server stopped before it started:\n${output}`);
+    await sleep(20);
+  }
 
   child.kill('SIGTERM');
   const [code] = await once(child, 'exit');
