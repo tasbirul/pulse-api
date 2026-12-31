@@ -1,0 +1,10 @@
+# CloudWatch log group /pulse-api/production, stream app: the container switches during the drill.
+# Read after the drill. The times are when the app wrote each line (UTC).
+
+{"level":"info","time":"2026-12-31T03:48:11.075Z","service":"pulse-api","env":"production","port":8080,"msg":"server started"}
+{"level":"info","time":"2026-12-31T03:51:14.700Z","service":"pulse-api","env":"production","signal":"SIGTERM","msg":"shutting down"}
+{"level":"info","time":"2026-12-31T03:51:14.702Z","service":"pulse-api","env":"production","finished":true,"msg":"server stopped"}
+{"level":"info","time":"2026-12-31T03:51:15.648Z","service":"pulse-api","env":"production","port":8080,"msg":"server started"}
+{"level":"info","time":"2026-12-31T03:51:16.255Z","service":"pulse-api","env":"production","signal":"SIGTERM","msg":"shutting down"}
+{"level":"info","time":"2026-12-31T03:51:16.256Z","service":"pulse-api","env":"production","finished":true,"msg":"server stopped"}
+{"level":"info","time":"2026-12-31T03:51:17.209Z","service":"pulse-api","env":"production","port":8080,"msg":"server started"}
