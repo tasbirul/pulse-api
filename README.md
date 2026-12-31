@@ -102,7 +102,23 @@ The region and repository name are not secret and are set in the workflow.
 
 ### Dashboards
 
-Not done yet.
+Three dashboards are loaded from `monitoring/grafana/dashboards/`. To change one, edit its file;
+changes made in the browser cannot be saved.
+
+The screenshots show the local stack on Docker Desktop on 31 December 2026, not production.
+The errors in them were caused on purpose, using the debug route.
+
+**Application**: traffic, errors, latency and the app's logs.
+
+![Application dashboard](docs/evidence/dashboard-application.png)
+
+**Host**: CPU, memory, load, disk and network, from Node Exporter.
+
+![Host dashboard](docs/evidence/dashboard-host.png)
+
+**Containers**: per-container CPU, memory, restarts and network, from cAdvisor.
+
+![Containers dashboard](docs/evidence/dashboard-containers.png)
 
 ### Error-spike walkthrough
 
