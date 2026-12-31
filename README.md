@@ -47,7 +47,19 @@ Not done yet.
 
 ## Deployment and rollback strategy
 
-Not done yet.
+A push to `main` runs the checks, publishes the image and then deploys it to the app server
+through SSM. No SSH is used. `scripts/deploy.sh` runs on the server:
+
+1. It starts the new image as a test container on port 8081, reachable only from the server,
+   and checks `/health`. If this fails, the running app is not touched.
+2. It replaces the container on port 8080 and checks `/health` again.
+3. If that check fails, it starts the previous image again and the workflow run fails.
+
+One deployment runs at a time. There is one server and one port, so each switch causes a
+short outage. Removing it would need a reverse proxy or a second server behind a load balancer.
+
+To redeploy an older image, run the Release workflow by hand and give its tag. The
+`rollback_drill` option marks a healthy release as failed, to show that the rollback works.
 
 ## Security considerations
 
