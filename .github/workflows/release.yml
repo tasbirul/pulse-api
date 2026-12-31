@@ -1,0 +1,139 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+# A push to main and a version tag on the same commit run one after the other.
+concurrency:
+  group: release-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-southeast-2
+  REPOSITORY: pulse-api
+
+jobs:
+  # Nothing is published unless lint, tests, build and scan pass.
+  checks:
+    uses: ./.github/workflows/pr-checks.yml
+
+  publish:
+    needs: checks
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # Lets this job ask GitHub for the OIDC token that AWS trusts.
+      id-token: write
+    env:
+      # The build summary and build record can contain the registry address,
+      # which includes the AWS account ID. This repository is public.
+      DOCKER_BUILD_SUMMARY: false
+      DOCKER_BUILD_RECORD_UPLOAD: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, to check that a tagged commit is on main.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the version tag
+        if: github.ref_type == 'tag'
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tagged commit is not on main"
+            exit 1
+          fi
+          version=$(jq -r .version app/package.json)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in app/package.json"
+            exit 1
+          fi
+
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+
+      # ECR tags cannot be overwritten, so a re-run must not push the same tag again.
+      - name: Look for an image of this commit
+        id: image
+        run: |
+          if aws ecr describe-images --repository-name "$REPOSITORY" \
+              --image-ids imageTag="$GITHUB_SHA" > /dev/null 2> error.txt; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "An image for $GITHUB_SHA is already in ECR. Skipping the build."
+          elif grep -q ImageNotFoundException error.txt; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          else
+            cat error.txt
+            exit 1
+          fi
+
+      - name: Read the image labels
+        id: labels
+        if: steps.image.outputs.exists == 'false'
+        run: |
+          echo "version=$(jq -r .version app/package.json)" >> "$GITHUB_OUTPUT"
+          echo "created=$(git log -1 --format=%cI)" >> "$GITHUB_OUTPUT"
+
+      # Emulates an arm64 CPU for the one step of the Dockerfile that runs on it.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: steps.image.outputs.exists == 'false'
+        with:
+          image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: arm64
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.image.outputs.exists == 'false'
+
+      - name: Build and push for amd64 and arm64
+        if: steps.image.outputs.exists == 'false'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/${{ env.REPOSITORY }}:${{ github.sha }}
+          build-args: |
+            VERSION=${{ steps.labels.outputs.version }}
+            REVISION=${{ github.sha }}
+            CREATED=${{ steps.labels.outputs.created }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Copies the manifest under a second name. Nothing is rebuilt.
+      - name: Add the version tag to the same image
+        if: github.ref_type == 'tag'
+        run: |
+          get() {
+            aws ecr batch-get-image --repository-name "$REPOSITORY" \
+              --image-ids imageTag="$1" --query "images[0].$2" --output text
+          }
+          sha_digest=$(get "$GITHUB_SHA" imageId.imageDigest)
+          version_digest=$(get "$GITHUB_REF_NAME" imageId.imageDigest)
+
+          if [ "$version_digest" = "None" ]; then
+            aws ecr put-image --repository-name "$REPOSITORY" \
+              --image-tag "$GITHUB_REF_NAME" \
+              --image-manifest "$(get "$GITHUB_SHA" imageManifest)" \
+              --image-manifest-media-type "$(get "$GITHUB_SHA" imageManifestMediaType)" \
+              --image-digest "$sha_digest" > /dev/null
+            version_digest=$(get "$GITHUB_REF_NAME" imageId.imageDigest)
+          fi
+
+          echo "$GITHUB_SHA -> $sha_digest"
+          echo "$GITHUB_REF_NAME -> $version_digest"
+          if [ "$sha_digest" != "$version_digest" ]; then
+            echo "::error::$GITHUB_REF_NAME points to a different image than this commit"
+            exit 1
+          fi
