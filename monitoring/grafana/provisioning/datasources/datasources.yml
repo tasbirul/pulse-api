@@ -8,6 +8,9 @@ datasources:
     access: proxy
     url: http://prometheus:9090
     isDefault: true
+    jsonData:
+      # Matches the scrape interval, so rate() windows are always wide enough.
+      timeInterval: 15s
     editable: false
   - name: Loki
     uid: loki

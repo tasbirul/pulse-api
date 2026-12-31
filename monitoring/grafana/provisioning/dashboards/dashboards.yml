@@ -1,0 +1,10 @@
+# Grafana loads every JSON file in this folder. Edit the files, not the dashboards.
+apiVersion: 1
+
+providers:
+  - name: pulse-api
+    folder: pulse-api
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards
