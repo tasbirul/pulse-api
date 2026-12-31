@@ -1,0 +1,5 @@
+# The running container after the drill, read through SSM.
+
+pulse-api | <account-id>.dkr.ecr.ap-southeast-2.amazonaws.com/pulse-api:a01959bc47f2ecf6368cf7222724a965f955eb0a | Up 55 seconds (healthy)
+user=1000:1000 read-only=true capdrop=[ALL] restart=unless-stopped logs=awslogs
+Mem:             903         556          93           1         338         346

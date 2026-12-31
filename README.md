@@ -61,6 +61,15 @@ short outage. Removing it would need a reverse proxy or a second server behind a
 To redeploy an older image, run the Release workflow by hand and give its tag. The
 `rollback_drill` option marks a healthy release as failed, to show that the rollback works.
 
+Evidence from the live server, on 31 December 2026:
+
+- [first deployment](docs/evidence/deploy-success.log)
+- [rollback drill](docs/evidence/rollback-drill.log) (a simulated failure)
+- [requests during the drill](docs/evidence/rollback-drill-polls.log): 2 of 121 failed, one at each
+  of the two container switches
+- [app log showing each stop and start](docs/evidence/app-log-during-drill.log)
+- [container state afterwards](docs/evidence/server-after-rollback.log)
+
 ## Security considerations
 
 Not done yet.

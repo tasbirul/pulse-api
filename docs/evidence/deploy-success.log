@@ -1,0 +1,10 @@
+# First deployment, a01959bc47f2ecf6368cf7222724a965f955eb0a
+# Excerpt of the deploy job: https://github.com/tasbirul/pulse-api/actions/runs/52896273693
+
+2026-12-31T03:48:18.2438453Z new image:      ***.dkr.ecr.ap-southeast-2.amazonaws.com/pulse-api:a01959bc47f2ecf6368cf7222724a965f955eb0a
+2026-12-31T03:48:18.2439028Z running image:  none
+2026-12-31T03:48:18.2440048Z --- step 1: test the new image on port 8081, reachable only from this server
+2026-12-31T03:48:18.2440446Z healthy on port 8081 (attempt 2)
+2026-12-31T03:48:18.2440626Z --- step 2: switch port 8080 to the new image
+2026-12-31T03:48:18.2440818Z healthy on port 8080 (attempt 2)
+2026-12-31T03:48:18.2441113Z DEPLOY OK: ***.dkr.ecr.ap-southeast-2.amazonaws.com/pulse-api:a01959bc47f2ecf6368cf7222724a965f955eb0a
