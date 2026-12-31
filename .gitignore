@@ -25,3 +25,6 @@ crash.log
 
 # Evidence must be committed, even when it is a .log file
 !docs/evidence/**
+
+# Terraform backend settings for your own account
+backend.hcl
