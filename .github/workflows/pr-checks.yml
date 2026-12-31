@@ -9,9 +9,10 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels the run it replaces.
+# A new push to a pull request cancels the run it replaces. A release run gets a
+# group of its own, so quick merges never drop a commit's checks and image.
 concurrency:
-  group: pr-checks-${{ github.ref }}
+  group: pr-checks-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
