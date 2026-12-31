@@ -51,6 +51,37 @@ docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up --build
 Grafana is on http://localhost:3000. Prometheus, Loki, Alloy, Node Exporter and cAdvisor
 publish no ports. Prometheus and Loki keep 7 days of data.
 
+### Monitoring on the servers
+
+Production uses two servers. Alloy, Node Exporter and cAdvisor run beside the app and send over
+private IPs to Prometheus, Loki and Grafana on the monitoring server.
+
+```sh
+scripts/deploy-monitoring.sh        # the current commit, which must be pushed; needs AWS CLI and jq
+```
+
+It works through SSM. Each server downloads that commit from this public repository and takes its
+settings from `docker-compose.monitoring.yml`, with the differences in
+`monitoring/compose.server.yml` and `monitoring/compose.agents.yml`. Merging to `main` deploys
+only the app, so run the script again after changing anything under `monitoring/`.
+
+Grafana has no public port. Open it through SSM, then go to http://localhost:3001. This needs the
+AWS Session Manager plugin; these two commands have not been run yet.
+
+```sh
+aws ssm start-session --region ap-southeast-2 --target <monitoring instance id> \
+  --document-name AWS-StartPortForwardingSession \
+  --parameters portNumber=3000,localPortNumber=3001
+# The user is admin. The password was made on the server:
+aws ssm start-session --region ap-southeast-2 --target <monitoring instance id>
+sudo cat /opt/pulse-api/.env
+```
+
+Prometheus (9090) and Loki (3100) have no login. Their only protection is the security group,
+which lets in the app server alone, and the traffic between the servers is not encrypted.
+
+[Results from the live servers](docs/evidence/monitoring-on-ec2.log).
+
 Run steps for Kubernetes and the health script are not done yet.
 
 ## Architecture

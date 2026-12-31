@@ -1,0 +1,48 @@
+Monitoring on the two production servers, 31 December 2026. Commit 31bda94.
+
+== Monitoring server (after an app redeploy)
+--- up
+  loki - 1
+  grafana - 1
+  prometheus - 1
+  node production 1
+  app production 1
+  cadvisor production 1
+  integrations/self production 1
+--- containers seen
+  ['pulse-api-alloy-1', 'pulse-api-cadvisor-1', 'pulse-api-node-exporter-1', 'pulse-api']
+--- host network devices
+  ['br-8cfef6122f78', 'br-fc2c43ed2c24', 'docker0', 'ens5', 'lo', 'veth165c23c', 'veth2ecfcb6', 'veth552d80a', 'vethb983fad', 'veth68348c5']
+--- alert rules and alerts
+  rules: 7 | not ok: [] | active: []
+--- dashboards ['Application', 'Containers', 'Host']
+--- 50 marked requests after the redeploy, Loki counted 50
+--- log streams [{'container': 'pulse-api', 'env': 'production', 'service': 'app'}, {'container': 'pulse-api-cadvisor-1', 'env': 'production', 'service': 'cadvisor'}, {'container': 'pulse-api-node-exporter-1', 'env': 'production', 'service': 'node-exporter'}]
+
+== App server
+memory available: 232 MB
+pulse-api Up 2 minutes (healthy)
+pulse-api-alloy-1 Up 8 minutes (healthy)
+pulse-api-cadvisor-1 Up 8 minutes (healthy)
+pulse-api-node-exporter-1 Up 8 minutes (healthy)
+pulse-api 31.53MiB / 256MiB
+pulse-api-alloy-1 75.02MiB / 256MiB
+pulse-api-cadvisor-1 38.53MiB / 192MiB
+pulse-api-node-exporter-1 10.51MiB / 64MiB
+kernel out-of-memory kills: 0
+alloy errors in the last 5 min: 0
+
+== App redeploy with the agents running (workflow run 52921698435)
+/health polled once a second: 105 polls, 1 not 200
+
+== Ports reachable from the internet
+app server, port 22: closed
+app server, port 3000: closed
+app server, port 8080: open
+app server, port 9090: closed
+app server, port 3100: closed
+monitoring server, port 22: closed
+monitoring server, port 3000: closed
+monitoring server, port 8080: closed
+monitoring server, port 9090: closed
+monitoring server, port 3100: closed
