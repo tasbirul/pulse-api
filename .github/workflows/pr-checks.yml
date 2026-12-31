@@ -49,6 +49,15 @@ jobs:
         run: |
           shellcheck --version
           git ls-files -z '*.sh' | xargs -0 -r shellcheck
+      - name: Check the Compose and Prometheus files
+        env:
+          # Placeholders, only so that Compose can read the file.
+          GRAFANA_ADMIN_USER: ci
+          GRAFANA_ADMIN_PASSWORD: ci
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.monitoring.yml config --quiet
+          docker run --rm -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" --entrypoint promtool \
+            prom/prometheus:v3.17.0 check config /etc/prometheus/prometheus.yml
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: 1.17.3
