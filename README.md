@@ -41,7 +41,11 @@ Not done yet.
 
 ## Required secrets and variables
 
-Not done yet.
+| Name | Type | Used by | Value |
+|---|---|---|---|
+| `AWS_ROLE_ARN` | GitHub Actions secret | release workflow | `terraform -chdir=infra/bootstrap output -raw github_actions_role_arn` |
+
+The region and repository name are not secret and are set in the workflow.
 
 ## Monitoring
 
