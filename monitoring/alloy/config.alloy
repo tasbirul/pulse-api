@@ -15,6 +15,14 @@ discovery.docker "containers" {
 discovery.relabel "containers" {
   targets = discovery.docker.containers.targets
 
+  // A port published on both IPv4 and IPv6 lists the container twice, and every
+  // log line would be sent twice. Dropping the one label that differs makes the
+  // two entries identical, so they count once.
+  rule {
+    action = "labeldrop"
+    regex  = "__meta_docker_port_public_ip"
+  }
+
   // "container" is the container's name without the leading slash.
   rule {
     source_labels = ["__meta_docker_container_name"]
