@@ -21,7 +21,21 @@ Image size, built on 31 December 2026:
 | linux/arm64 | 275 MB | 71 MB |
 | linux/amd64 | 269 MB | 66 MB |
 
-Run steps for Compose, AWS, Kubernetes, monitoring and the health script are not done yet.
+### AWS infrastructure
+
+`infra/bootstrap` (state bucket, image repository, GitHub role) is applied once. `infra/app`
+creates the servers: `production` has an app server and a monitoring server, `staging` only
+an app server. Neither has port 22 open.
+
+```sh
+cd infra/app
+cp backend.hcl.example backend.hcl   # then put in your state bucket name
+terraform init -reconfigure -backend-config=backend.hcl -backend-config=production.s3.tfbackend
+terraform plan -var-file=production.tfvars
+terraform apply -var-file=production.tfvars
+```
+
+Run steps for Compose, deployment, Kubernetes, monitoring and the health script are not done yet.
 
 ## Architecture
 
