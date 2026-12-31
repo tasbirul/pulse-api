@@ -35,7 +35,23 @@ terraform plan -var-file=production.tfvars
 terraform apply -var-file=production.tfvars
 ```
 
-Run steps for Compose, deployment, Kubernetes, monitoring and the health script are not done yet.
+### App with Docker Compose
+
+```sh
+docker compose up --build -d        # the app on http://localhost:8080
+```
+
+### App with monitoring
+
+```sh
+cp .env.example .env                # then set your own Grafana password
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up --build -d
+```
+
+Grafana is on http://localhost:3000. Prometheus, Loki, Alloy, Node Exporter and cAdvisor
+publish no ports. Prometheus and Loki keep 7 days of data.
+
+Run steps for Kubernetes and the health script are not done yet.
 
 ## Architecture
 
@@ -94,7 +110,18 @@ Not done yet.
 
 ### cAdvisor and Node Exporter mounts and privileges
 
-Not done yet.
+Neither runs with `privileged`.
+
+| Container | Mount or flag | Why | Risk |
+|---|---|---|---|
+| Node Exporter | `/proc`, `/sys`, `/` read-only | host CPU, memory and filesystem figures | can read any file on the host |
+| Node Exporter | `/proc/1/net` and `--no-collector.netdev.netlink` | host network figures, not the container's | |
+| cAdvisor | `/`, `/sys`, `/var/lib/docker`, `/dev/disk` read-only | per-container resource use | can read any file on the host |
+| cAdvisor | `docker.sock`, `containerd.sock` | container names; Docker 29 keeps images in containerd | **root-level control of the host** |
+| Alloy | `docker.sock` | finds containers and reads their logs | **root-level control of the host** |
+
+Mounting a socket read-only does not limit what can be asked through it. These three images are
+pinned, sit on a network with no route outside, and publish no ports.
 
 ## Kubernetes rolling update
 
