@@ -1,0 +1,30 @@
+# The monitoring server: Prometheus, Loki and Grafana. Used by scripts/deploy-monitoring.sh.
+# The settings come from docker-compose.monitoring.yml; only the differences are here.
+name: pulse-api
+
+services:
+  prometheus:
+    extends: { file: ../docker-compose.monitoring.yml, service: prometheus }
+    # The app server sends here. The security group lets only that server in.
+    networks: [monitoring, public]
+    ports: ["9090:9090"]
+
+  loki:
+    extends: { file: ../docker-compose.monitoring.yml, service: loki }
+    networks: [monitoring, public]
+    ports: ["3100:3100"]
+
+  grafana:
+    extends: { file: ../docker-compose.monitoring.yml, service: grafana }
+    # Only on the server itself. Reach it with SSM port forwarding.
+    ports: !override ["127.0.0.1:3000:3000"]
+
+networks:
+  monitoring:
+    internal: true
+  public:
+
+volumes:
+  prometheus-data:
+  loki-data:
+  grafana-data:
