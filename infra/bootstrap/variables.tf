@@ -12,5 +12,5 @@ variable "github_subject_prefix" {
     gh api repos/OWNER/REPO/actions/oidc/customization/sub --jq .sub_claim_prefix
   EOT
   type        = string
-  default     = "repo:tasbirul@39191900/pulse-api@1518534377"
+  default     = "repo:tasbirul@39191900/pulse-api@1518876164"
 }
