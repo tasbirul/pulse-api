@@ -120,9 +120,71 @@ The errors in them were caused on purpose, using the debug route.
 
 ![Containers dashboard](docs/evidence/dashboard-containers.png)
 
+### Alerts
+
+The rules are in `monitoring/prometheus/rules/alerts.yml`, each with the reason for its threshold
+and duration.
+
+| Alert | Fires when | For |
+|---|---|---|
+| `AppDown` | the app cannot be scraped | 1 min |
+| `TelemetryMissing` | no metrics arrive from the app server | 5 min |
+| `HighErrorRate` | more than 5% of requests return 5xx, with some traffic | 5 min |
+| `HighLatency` | p95 latency is above 500 ms | 10 min |
+| `HostMemoryHigh` | memory use is above 85% | 10 min |
+| `DiskFilling` | a disk is more than 85% full | 15 min |
+| `ContainerRestarting` | more than 2 restarts in 15 minutes | at once |
+
+They show in Grafana under Alerting. Nothing sends notifications.
+
+Test the rules with made-up data (CI does this too):
+
+```sh
+docker run --rm -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" --entrypoint promtool \
+  prom/prometheus:v3.17.0 test rules /etc/prometheus/tests/alerts_test.yml
+```
+
 ### Error-spike walkthrough
 
-Not done yet.
+Run on the local stack on 31 December 2026. Times are UTC, from
+[the timeline](docs/evidence/error-spike-timeline.log).
+
+**Cause it.** Start the app with the debug route, then call it repeatedly while normal traffic runs:
+
+```sh
+ENABLE_DEBUG_ROUTES=true docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d app
+while true; do curl -s -o /dev/null localhost:8080/debug/error; sleep 0.5; done   # Ctrl-C to stop
+```
+
+| Time | What happened |
+|---|---|
+| 05:35:59 | normal traffic starts, about 8 requests a second |
+| 05:38:59 | error spike starts, about 2 failing requests a second |
+| 05:40:00 | `HighErrorRate` is pending: the 5-minute error rate has passed 5% |
+| 05:45:05 | `HighErrorRate` is firing |
+| 05:45:50 | spike stopped |
+| 05:50:05 | `HighErrorRate` clears, once the errors leave the 5-minute window |
+
+**1. Notice.** The alert fires. On the Application dashboard the error panel is red at about 21%.
+
+**2. Narrow down.** "Requests per second by route" shows the errors come from one route,
+`/debug/error`. Latency is unchanged and the app stays up, so this is not an overload.
+
+**3. Find the cause.** In the logs panel below, set "log level" to error. Each failure has a line
+with the message `Deliberate error from /debug/error` and a stack trace.
+
+**4. Fix and confirm.** Stop the cause and watch the error percentage fall. Then turn the debug
+route off again with `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d app`.
+
+![Application dashboard during the spike](docs/evidence/error-spike-dashboard.png)
+
+![Alert states over the whole run](docs/evidence/error-spike-alert-states.png)
+
+The same run also stopped the app. `AppDown` fired 71 seconds later and cleared 11 seconds after
+the app was started again.
+
+**What this shows about speed:** the error alert took 6 minutes to fire. That is the price of
+ignoring short bursts: a rate over 5 minutes, then 5 minutes of waiting.
 
 ### cAdvisor and Node Exporter mounts and privileges
 
