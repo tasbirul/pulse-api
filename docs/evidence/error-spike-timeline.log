@@ -1,0 +1,17 @@
+05:35:59 normal traffic started (about 8 requests a second)
+05:38:59 HighErrorRate is inactive before the spike
+05:38:59 ERROR SPIKE started (2 failing requests a second, about 20%)
+05:38:59 HighErrorRate is inactive
+05:40:00 HighErrorRate is pending
+05:45:05 HighErrorRate is firing
+05:45:50 ERROR SPIKE stopped
+05:45:50 HighErrorRate is firing
+05:50:05 HighErrorRate is inactive
+05:50:05 stopping the app
+05:50:05 AppDown is inactive
+05:50:15 AppDown is pending
+05:51:16 AppDown is firing
+05:51:16 starting the app
+05:51:17 AppDown is firing
+05:51:27 AppDown is inactive
+05:51:32 done; debug route now returns 404
