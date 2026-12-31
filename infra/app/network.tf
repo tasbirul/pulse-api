@@ -18,7 +18,7 @@ data "aws_subnets" "default" {
 # There is no rule for port 22. Commands reach the server through SSM instead.
 resource "aws_security_group" "app" {
   name        = "pulse-api-${var.environment}"
-  description = "pulse-api ${var.environment}: app port in, web out"
+  description = "pulse-api ${var.environment}: app server"
   vpc_id      = data.aws_vpc.default.id
 }
 
