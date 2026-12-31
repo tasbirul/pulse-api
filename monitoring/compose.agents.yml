@@ -1,0 +1,30 @@
+# The app server: Alloy, Node Exporter and cAdvisor. Used by scripts/deploy-monitoring.sh.
+# The settings come from docker-compose.monitoring.yml; only the differences are here.
+name: pulse-api
+
+services:
+  alloy:
+    extends: { file: ../docker-compose.monitoring.yml, service: alloy }
+    environment:
+      ENV_NAME: production
+      # The app is started by deploy.sh, so reach it through the port on this server.
+      APP_ADDRESS: host.docker.internal:8080
+      PROMETHEUS_URL: http://${MONITORING_IP:?the monitoring server's private IP}:9090/api/v1/write
+      LOKI_URL: http://${MONITORING_IP}:3100/loki/api/v1/push
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    # The second network gives a route to the app and to the monitoring server.
+    networks: [monitoring, outbound]
+
+  node-exporter:
+    extends: { file: ../docker-compose.monitoring.yml, service: node-exporter }
+
+  cadvisor:
+    extends: { file: ../docker-compose.monitoring.yml, service: cadvisor }
+
+networks:
+  monitoring:
+    internal: true
+  outbound:
+
+volumes:
+  alloy-data:
