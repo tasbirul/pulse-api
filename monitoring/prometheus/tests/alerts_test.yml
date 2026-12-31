@@ -1,0 +1,153 @@
+# Made-up data checks that each alert fires when it should, and only then.
+#   promtool test rules monitoring/prometheus/tests/alerts_test.yml
+# "0+60x20" means: start at 0 and add 60 each minute, 20 times.
+rule_files:
+  - ../rules/alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: the app is down
+    interval: 1m
+    input_series:
+      - series: 'up{job="app", env="t"}'
+        values: "1 1 0 0 0 0"
+      - series: 'up{job="node", env="t"}'
+        values: "1x6"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: AppDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: AppDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: app, env: t }
+            exp_annotations:
+              summary: The app does not answer scrapes
+              description: Check the container and its logs. env=t
+      - eval_time: 5m
+        alertname: TelemetryMissing
+        exp_alerts: []
+
+  - name: nothing arrives at all
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: TelemetryMissing
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: TelemetryMissing
+        exp_alerts:
+          - exp_labels: { severity: critical, job: node }
+            exp_annotations:
+              summary: No metrics are arriving from the app server
+              description: Check that Alloy is running and can reach Prometheus.
+
+  - name: ten percent of requests fail
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="app", env="t", route="/", status_code="200"}'
+        values: "0+540x20"
+      - series: 'http_requests_total{job="app", env="t", route="/debug/error", status_code="500"}'
+        values: "0+60x20"
+      - series: 'http_errors_total{job="app", env="t", route="/debug/error", status_code="500"}'
+        values: "0+60x20"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: HighErrorRate
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels: { severity: critical, env: t }
+            exp_annotations:
+              summary: More than 5% of requests fail with a server error
+              description: "10% of requests return 5xx. env=t"
+
+  - name: all requests fail but there is hardly any traffic
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="app", env="t", route="/debug/error", status_code="500"}'
+        values: "0+1x20"
+      - series: 'http_errors_total{job="app", env="t", route="/debug/error", status_code="500"}'
+        values: "0+1x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: HighErrorRate
+        exp_alerts: []
+
+  - name: slow requests
+    interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_bucket{job="app", env="t", route="/", le="0.5"}'
+        values: "0x20"
+      - series: 'http_request_duration_seconds_bucket{job="app", env="t", route="/", le="1"}'
+        values: "0+60x20"
+      - series: 'http_request_duration_seconds_bucket{job="app", env="t", route="/", le="+Inf"}'
+        values: "0+60x20"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: HighLatency
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: HighLatency
+        exp_alerts:
+          - exp_labels: { severity: warning, env: t }
+            exp_annotations:
+              summary: 95th percentile latency is above 500 ms
+              description: "p95 is 975ms. env=t"
+
+  - name: host memory and disk above 85 percent
+    interval: 1m
+    input_series:
+      - series: 'node_memory_MemTotal_bytes{env="t"}'
+        values: "100x20"
+      - series: 'node_memory_MemAvailable_bytes{env="t"}'
+        values: "10x20"
+      - series: 'node_filesystem_size_bytes{env="t", device="/dev/root", fstype="ext4"}'
+        values: "100x20"
+      - series: 'node_filesystem_avail_bytes{env="t", device="/dev/root", fstype="ext4"}'
+        values: "5x20"
+      # A full memory filesystem is not a disk and must not count.
+      - series: 'node_filesystem_size_bytes{env="t", device="tmpfs", fstype="tmpfs"}'
+        values: "100x20"
+      - series: 'node_filesystem_avail_bytes{env="t", device="tmpfs", fstype="tmpfs"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: HostMemoryHigh
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: HostMemoryHigh
+        exp_alerts:
+          - exp_labels: { severity: warning, env: t }
+            exp_annotations:
+              summary: Host memory is above 85%
+              description: "90% used. env=t"
+      - eval_time: 14m
+        alertname: DiskFilling
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: DiskFilling
+        exp_alerts:
+          - exp_labels: { severity: warning, env: t, device: /dev/root }
+            exp_annotations:
+              summary: A disk is more than 85% full
+              description: "/dev/root is 95% full. env=t"
+
+  - name: a container restarts three times
+    interval: 1m
+    input_series:
+      - series: 'container_start_time_seconds{job="cadvisor", env="t", name="looping"}'
+        values: "1 1 2 2 3 3 4 4"
+      - series: 'container_start_time_seconds{job="cadvisor", env="t", name="restarted-once"}'
+        values: "1 1 2 2 2 2 2 2"
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: ContainerRestarting
+        exp_alerts:
+          - exp_labels: { severity: warning, job: cadvisor, env: t, name: looping }
+            exp_annotations:
+              summary: A container keeps restarting
+              description: "looping restarted 3 times in 15 minutes. env=t"
