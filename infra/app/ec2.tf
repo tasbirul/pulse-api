@@ -34,8 +34,10 @@ resource "aws_instance" "app" {
     encrypted   = true
   }
 
+  # The deploy workflow finds the server by these tags.
   tags = {
     Name = "pulse-api-${var.environment}"
+    Role = "app"
   }
 
   # A newer Ubuntu image must not replace a running server on the next apply.

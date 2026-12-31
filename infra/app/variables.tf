@@ -32,3 +32,15 @@ variable "app_ingress_cidr" {
   type        = string
   default     = "0.0.0.0/0"
 }
+
+variable "enable_monitoring" {
+  description = "Create a second server for Prometheus, Grafana and Loki"
+  type        = bool
+  default     = false
+}
+
+variable "monitoring_instance_type" {
+  description = "Arm (Graviton) instance type of the monitoring server"
+  type        = string
+  default     = "t4g.small"
+}
