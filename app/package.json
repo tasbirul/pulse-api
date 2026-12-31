@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node src/server.js",
     "lint": "eslint .",
-    "test": "node --test --experimental-test-coverage --test-coverage-include='src/**' 'test/**/*.test.js'"
+    "test": "node --test --experimental-test-coverage --test-coverage-lines=90 --test-coverage-include='src/**' 'test/**/*.test.js'"
   },
   "dependencies": {
     "@prometheus-io/client": "0.16.1",
