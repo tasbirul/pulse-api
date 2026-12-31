@@ -1,0 +1,95 @@
+// Alloy runs next to the app. It collects logs and metrics and sends them on.
+// The addresses come from environment variables, so the same file works when
+// Prometheus and Loki are on this machine or on another one.
+
+logging {
+  level = "warn"
+}
+
+// ----- Logs: every container on this host -----
+
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "containers" {
+  targets = discovery.docker.containers.targets
+
+  // "container" is the container's name without the leading slash.
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  // "service" is the Compose service name, so the app is "app".
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    regex         = "(.+)"
+    target_label  = "service"
+  }
+
+  // On the server the app is started by deploy.sh, not Compose. Name it "app" too.
+  rule {
+    source_labels = ["container"]
+    regex         = "pulse-api"
+    target_label  = "service"
+    replacement   = "app"
+  }
+}
+
+loki.source.docker "containers" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.containers.output
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+  endpoint {
+    url = sys.env("LOKI_URL")
+  }
+  external_labels = {
+    env = sys.env("ENV_NAME"),
+  }
+}
+
+// ----- Metrics: the app, the host, the containers and Alloy itself -----
+
+prometheus.scrape "app" {
+  targets         = [{"__address__" = sys.env("APP_ADDRESS"), "instance" = "app"}]
+  job_name        = "app"
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.default.receiver]
+}
+
+prometheus.scrape "node" {
+  targets         = [{"__address__" = "node-exporter:9100", "instance" = "host"}]
+  job_name        = "node"
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.default.receiver]
+}
+
+prometheus.scrape "cadvisor" {
+  targets         = [{"__address__" = "cadvisor:8080", "instance" = "host"}]
+  job_name        = "cadvisor"
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.default.receiver]
+}
+
+prometheus.exporter.self "alloy" { }
+
+prometheus.scrape "alloy" {
+  targets         = prometheus.exporter.self.alloy.targets
+  job_name        = "alloy"
+  scrape_interval = "15s"
+  forward_to      = [prometheus.remote_write.default.receiver]
+}
+
+prometheus.remote_write "default" {
+  endpoint {
+    url = sys.env("PROMETHEUS_URL")
+  }
+  external_labels = {
+    env = sys.env("ENV_NAME"),
+  }
+}
