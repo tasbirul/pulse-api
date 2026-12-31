@@ -1,0 +1,87 @@
+# Each rule has a comment giving the reason for its threshold and its "for" time.
+# Nothing sends notifications: alerts are visible in Prometheus and Grafana.
+groups:
+  - name: app
+    rules:
+      # A deploy takes the app away for about 1 s. One minute (four scrapes) skips
+      # that and still reports a real outage quickly.
+      - alert: AppDown
+        expr: up{job="app"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: The app does not answer scrapes
+          description: "Check the container and its logs. env={{ $labels.env }}"
+
+      # If Alloy or the app server stops, no "up = 0" arrives: the series just
+      # vanish. Five minutes allows for restarts of Alloy or of this server.
+      - alert: TelemetryMissing
+        expr: absent(up{job="node"})
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: No metrics are arriving from the app server
+          description: Check that Alloy is running and can reach Prometheus.
+
+      # 5% is far above the normal rate of zero. The traffic condition (0.1 req/s,
+      # about 30 requests in 5 minutes) stops one failure out of three from
+      # counting. Five minutes ignores a short burst.
+      - alert: HighErrorRate
+        expr: |
+          sum by (env) (rate(http_errors_total{job="app"}[5m]))
+            / sum by (env) (rate(http_requests_total{job="app",route!~"/health|/metrics"}[5m]))
+            > 0.05
+          and sum by (env) (rate(http_requests_total{job="app",route!~"/health|/metrics"}[5m])) > 0.1
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: More than 5% of requests fail with a server error
+          description: "{{ $value | humanizePercentage }} of requests return 5xx. env={{ $labels.env }}"
+
+      # The app normally answers in under 5 ms, so 500 ms means something is badly
+      # wrong. Ten minutes ignores a brief slow spell.
+      - alert: HighLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum by (env, le) (rate(http_request_duration_seconds_bucket{job="app",route!~"/health|/metrics"}[5m])))
+            > 0.5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: 95th percentile latency is above 500 ms
+          description: "p95 is {{ $value | humanizeDuration }}. env={{ $labels.env }}"
+
+  - name: host
+    rules:
+      # At 85% there is still room to act before the kernel kills a process.
+      # Ten minutes ignores short peaks, such as an image being pulled.
+      - alert: HostMemoryHigh
+        expr: 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 85
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: Host memory is above 85%
+          description: "{{ $value | humanize }}% used. env={{ $labels.env }}"
+
+      # 85% leaves time to clean up. Disks fill slowly, so fifteen minutes loses
+      # nothing and ignores temporary files.
+      - alert: DiskFilling
+        expr: |
+          max by (env, device) (100 * (1 - node_filesystem_avail_bytes{device=~"/dev/.*",fstype!~"squashfs|iso9660"}
+            / node_filesystem_size_bytes{device=~"/dev/.*",fstype!~"squashfs|iso9660"})) > 85
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: A disk is more than 85% full
+          description: "{{ $labels.device }} is {{ $value | humanize }}% full. env={{ $labels.env }}"
+
+  - name: containers
+    rules:
+      # One restart is normal (a deploy or a single crash). Three in 15 minutes is a
+      # loop. The window already does the waiting, so there is no "for".
+      - alert: ContainerRestarting
+        expr: changes(container_start_time_seconds{job="cadvisor",name!=""}[15m]) > 2
+        labels: { severity: warning }
+        annotations:
+          summary: A container keeps restarting
+          description: "{{ $labels.name }} restarted {{ $value }} times in 15 minutes. env={{ $labels.env }}"
