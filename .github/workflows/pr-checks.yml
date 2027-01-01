@@ -49,6 +49,13 @@ jobs:
         run: |
           shellcheck --version
           git ls-files -z '*.sh' | xargs -0 -r shellcheck
+      - name: Run the health script
+        # 1 and 2 only mean that the runner is busy or full; 3 means the script broke.
+        run: |
+          code=0
+          scripts/system_health.sh --json > health.json || code=$?
+          [ "$code" -le 2 ]
+          jq -e '.status and .cpu and .memory and (.disks | length > 0)' health.json
       - name: Check the Compose and Prometheus files
         env:
           # Placeholders, only so that Compose can read the file.
