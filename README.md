@@ -2,9 +2,36 @@
 
 A small Node.js service taken from source code to a tested, scanned, deployed and monitored state.
 
-This README is filled in as each part is built. A section marked "Not done yet" has nothing to show.
+**Contents:** [Run steps](#run-steps) · [Architecture](#architecture) · [Design decisions](#design-decisions) ·
+[Deployment and rollback](#deployment-and-rollback-strategy) · [Security](#security-considerations) ·
+[Secrets](#required-secrets-and-variables) · [Monitoring](#monitoring) ·
+[Kubernetes](#kubernetes-rolling-update) · [EKS](#changes-for-eks) · [Cost](#monthly-aws-cost-estimate) ·
+[Improvements](#what-i-would-improve-with-more-time) · [Use of AI](#use-of-ai)
+
+| Endpoint | Returns |
+|---|---|
+| `GET /` | message, status and app version |
+| `GET /health` | `{"status":"ok"}`; used for liveness and readiness |
+| `GET /metrics` | request count, error count and a latency histogram |
+| `GET /debug/error` | a deliberate 500, only when `ENABLE_DEBUG_ROUTES=true` (off by default) |
+
+Settings come from `PORT`, `LOG_LEVEL`, `APP_ENV` and `ENABLE_DEBUG_ROUTES`. Logs are JSON on stdout.
 
 ## Run steps
+
+### Tests
+
+Needs Node.js 26 (see `.nvmrc`).
+
+```sh
+cd app
+npm ci
+npm run lint
+npm test          # fails below 90% line coverage
+```
+
+Pull requests run the same, plus hadolint, shellcheck, checks of the Compose, Prometheus and
+Terraform files, an image build and a Trivy scan. A CRITICAL finding fails the run.
 
 ### Container image
 
@@ -27,13 +54,32 @@ Image size, built on 31 December 2026:
 creates the servers: `production` has an app server and a monitoring server, `staging` only
 an app server. Neither has port 22 open.
 
+**First time only, for a new AWS account and repository.** Set `github_subject_prefix` in
+`infra/bootstrap/variables.tf` to your repository (the command to read it is in that file).
+The state bucket does not exist yet, so start with local state:
+
+```sh
+cd infra/bootstrap
+mv backend.tf backend.tf.off
+terraform init && terraform apply
+mv backend.tf.off backend.tf
+cp backend.hcl.example backend.hcl   # put in the state_bucket output
+terraform init -migrate-state -backend-config=backend.hcl
+gh secret set AWS_ROLE_ARN --body "$(terraform output -raw github_actions_role_arn)"
+```
+
+Then create the servers:
+
 ```sh
 cd infra/app
-cp backend.hcl.example backend.hcl   # then put in your state bucket name
+cp backend.hcl.example backend.hcl backend.hcl   # then put in your state bucket name
 terraform init -reconfigure -backend-config=backend.hcl -backend-config=production.s3.tfbackend
 terraform plan -var-file=production.tfvars
 terraform apply -var-file=production.tfvars
 ```
+
+A push to `main` then deploys the app. A Git tag such as `v1.0.0`, matching the version in
+`app/package.json`, gives that commit's image a version tag without rebuilding it.
 
 ### App with Docker Compose
 
@@ -149,11 +195,63 @@ on the EC2 servers.
 
 ## Architecture
 
-Not done yet.
+```mermaid
+flowchart TB
+  dev[Developer] -->|pull request, merge| gh[GitHub Actions]
+  users[Users]
+  me[Operator]
+
+  subgraph aws[AWS, ap-southeast-2]
+    ecr[(Amazon ECR)]
+    subgraph a[App server t4g.micro]
+      app[pulse-api container]
+      ne[Node Exporter]
+      ca[cAdvisor]
+      alloy[Grafana Alloy]
+    end
+    cw[(CloudWatch Logs)]
+    subgraph m[Monitoring t4g.small]
+      prom[Prometheus]
+      loki[Loki]
+      graf[Grafana]
+    end
+  end
+
+  gh -->|OIDC, push image| ecr
+  gh -->|SSM Run Command| app
+  ecr -->|pull| app
+  users -->|HTTP 8080| app
+  app -->|logs| cw
+  alloy -->|scrapes| app
+  alloy -->|scrapes| ne
+  alloy -->|scrapes| ca
+  alloy -->|metrics| prom
+  alloy -->|logs| loki
+  graf -->|queries| prom
+  graf -->|queries| loki
+  me -->|SSM port forwarding| graf
+```
+
+Alloy sends to the monitoring server over private IP addresses.
 
 ## Design decisions
 
-Not done yet.
+| Decision | Why | What it costs |
+|---|---|---|
+| Node.js, Express, `@prometheus-io/client`, pino | small and well known; the metrics library replaces the deprecated `prom-client` | |
+| Multi-stage Alpine image, pinned by digest | small, and every build starts from the same bytes | updates must be made by hand |
+| npm removed from the final image | the app never runs it, and its bundled packages had vulnerabilities | no npm inside the container |
+| Immutable ECR tags, one per commit | a tag always means the same image, so rollback is exact | a re-run must skip the push |
+| amd64 and arm64 images | the servers are ARM (cheaper), most laptops and CI runners are not | a slower build |
+| GitHub OIDC and SSM, no SSH | no stored AWS keys, no open port 22 | debugging needs AWS access |
+| One app server, test on a spare port then switch | cheap and easy to follow | about a second of downtime per deploy |
+| Monitoring on its own server | it keeps working when the app server fails, and does not take its memory | a second server to pay for |
+| Alloy pushes to the monitoring server | only the monitoring server accepts connections | a silent agent looks like nothing at all, hence the `TelemetryMissing` alert |
+| Bootstrap stack separate from servers | destroying the servers keeps the images and the state | two Terraform stacks |
+| Prometheus rule files for alerts | versioned and testable in CI | no notifications yet |
+| minikube with a locally loaded image | the cluster needs no registry login | not the same bytes as in ECR |
+
+Staging is defined in `staging.tfvars` with its own state key, but has not been applied.
 
 ## Deployment and rollback strategy
 
@@ -182,7 +280,26 @@ Evidence from the live server, on 31 December 2026:
 
 ## Security considerations
 
-Not done yet.
+**In place**
+
+- No AWS keys in GitHub. The role can be assumed only from `main` or a `v*` tag of this repository.
+- The GitHub role can push to one image repository and run commands on the production app server only.
+- The app server's role can pull that image, write to its log group and be managed by SSM.
+- No port 22. Instance metadata requires a token, and disks and Terraform state are encrypted.
+- The container runs as a non-root user, read-only, with no Linux capabilities.
+- Actions are pinned to commit SHAs. Trivy blocks CRITICAL findings and also looks for secrets.
+- `main` only accepts pull requests whose checks pass.
+- No secrets or account IDs are committed. The Grafana password is made on the server.
+
+**Open risks**
+
+- The app is plain HTTP, open to the internet on port 8080.
+- **`/metrics` is public too**, on the same port. It shows traffic figures and runtime versions.
+- Anyone who can merge to `main` can run code on the app server: the deploy sends a shell script
+  that runs as root.
+- Alloy and cAdvisor hold the Docker socket, which is root-level control of the host.
+- Prometheus and Loki have no login, and traffic between the servers is not encrypted.
+- Trivy scans the amd64 image only. The arm64 image that production runs is not scanned in CI.
 
 ## Required secrets and variables
 
@@ -321,16 +438,56 @@ Kubernetes API token.
 
 ## Changes for EKS
 
-Not done yet.
+- **Image:** pull from ECR by commit tag instead of `pulse-api:local`, using the node role.
+- **Entry point:** the AWS Load Balancer Controller with an ACM certificate, instead of the minikube
+  ingress add-on and a self-signed Secret. The community `ingress-nginx` project is being retired,
+  so I would not carry it into a new cluster.
+- **Availability:** nodes in at least two zones, topology spread constraints and a PodDisruptionBudget.
+- **Scaling:** install metrics-server; add Karpenter or Cluster Autoscaler for nodes.
+- **Secrets and permissions:** External Secrets with Secrets Manager, and EKS Pod Identity if a pod
+  ever needs AWS access.
+- **Delivery:** replace the SSM step with Helm or Argo CD, and drop `replicas` from the Deployment so
+  applying it does not undo the autoscaler.
+- **Monitoring:** Node Exporter, cAdvisor (built into the kubelet) and Alloy run as DaemonSets, for
+  example from the kube-prometheus-stack chart.
+- **Cost:** the EKS control plane alone is about USD 73 a month, more than twice this whole setup.
 
 ## Monthly AWS cost estimate
 
-Not done yet.
+On-demand list prices for Sydney, from the AWS Price List API on 1 January 2027, for 730 hours,
+in USD and before tax. This is an estimate, not a bill.
+
+| Item | Calculation | Per month |
+|---|---|---|
+| App server `t4g.micro` | 730 h × 0.0106 | 7.74 |
+| Monitoring server `t4g.small` | 730 h × 0.0212 | 15.48 |
+| Disks (gp3) | 30 GB × 0.096 | 2.88 |
+| Public IPv4 addresses | 2 × 730 h × 0.005 | 7.30 |
+| ECR storage | under 1.9 GB × 0.10 | 0.19 |
+| CloudWatch logs and S3 state | a few MB at this traffic | under 0.10 |
+| **Total** | | **about 33.60** |
+
+Staging, if applied and left running, would add about 12. To save money: stop the servers when
+they are not needed (disks are still charged), or remove the monitoring server's public address
+by using private endpoints, which cost more than they save at this size.
 
 ## What I would improve with more time
 
-Not done yet.
+1. Put the app behind HTTPS with a load balancer, and stop serving `/metrics` to the internet.
+2. Send alerts somewhere, with Alertmanager or Grafana contact points.
+3. Deploy without the short outage, with a second server or a reverse proxy.
+4. Monitor the monitoring server, and back up its data. Today nothing watches it.
+5. Deploy monitoring from CI instead of a script on a laptop, and install the health script
+   on the servers.
+6. Scan the arm64 image and sign images.
+7. Apply staging and promote the same image from staging to production.
 
 ## Use of AI
 
-Not done yet.
+I used Claude Code (Anthropic) throughout. It wrote the code, configuration and documentation,
+ran the commands and collected the evidence. I set the requirements and main decisions, approved
+the plan for each task, made choices such as running monitoring on a second server, and reviewed
+and merged the pull requests.
+
+The logs and screenshots in `docs/evidence/` come from real runs. Testing also turned up mistakes
+that are fixed in the history, for example every app log line being collected twice.
