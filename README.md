@@ -113,7 +113,39 @@ curl -k --resolve pulse-api.local:8443:127.0.0.1 https://pulse-api.local:8443/
 
 `-k` is needed because the certificate is self-signed.
 
-Run steps for the health script are not done yet.
+### Health script
+
+`scripts/system_health.sh` reports CPU, memory, every mounted filesystem, load average and the
+5 processes using the most memory. It needs Linux.
+
+```sh
+scripts/system_health.sh              # everything; also --cpu, --mem, --disk, --json, --help
+docker run --rm -v "$PWD/scripts:/s:ro" ubuntu:26.04 /s/system_health.sh    # from macOS
+```
+
+| Exit code | Meaning |
+|---|---|
+| 0 | healthy |
+| 1 | warning: CPU, memory or a disk at 80%, or 5-minute load at 100% of the cores |
+| 2 | critical: 90%, or load at 200% |
+| 3 | the script itself failed, so it is not mistaken for a warning |
+
+To run it every 5 minutes with systemd, on a Linux host:
+
+```sh
+sudo install -m 755 scripts/system_health.sh /usr/local/bin/
+sudo install -m 644 scripts/systemd/system-health.* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now system-health.timer
+journalctl -u system-health.service      # the reports
+```
+
+One line per run goes to `/var/log/system-health/system_health.log`. The script rotates it at
+1 MB and keeps 5 old files. A critical result leaves the unit failed, so `systemctl --failed`
+shows it.
+
+[Test results](docs/evidence/health-script.log). It has been tested in a container, not installed
+on the EC2 servers.
 
 ## Architecture
 

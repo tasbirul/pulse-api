@@ -1,0 +1,154 @@
+system_health.sh in an Ubuntu 26.04 container running systemd, 01 January 2027. Not run on the EC2 servers.
+/etc/hosts is listed because Docker mounts it into every container.
+
+
+$ system_health.sh
+Health of health-test at 2027-01-01T04:53:55Z: healthy
+CPU:     4% used [ok]
+Load:    0.54 2.27 2.19 (1, 5, 15 min) on 10 cores [ok]
+Memory:  36% used, 5000 of 7934 MB available [ok]
+Top 5 processes by memory:
+        1     13 MB  systemd
+       27     12 MB  systemd-journal
+       37     11 MB  systemd-resolve
+       66      7 MB  systemd-logind
+       64      4 MB  dbus-daemon
+Filesystems:
+   17%  overlay  / [ok]
+   17%  ext4     /etc/hosts [ok]
+[exit code 0]
+
+$ system_health.sh --json
+{"time":"2027-01-01T04:53:56Z","host":"health-test","status":"healthy","cpu":{"used_percent":4,"status":"ok"},"load":{"1m":0.54,"5m":2.27,"15m":2.19,"cores":10,"status":"ok"},"memory":{"used_percent":36,"total_mb":7934,"available_mb":4999,"status":"ok"},"top_processes":[{"pid":1,"memory_mb":13,"name":"systemd"},{"pid":27,"memory_mb":12,"name":"systemd-journal"},{"pid":37,"memory_mb":11,"name":"systemd-resolve"},{"pid":66,"memory_mb":7,"name":"systemd-logind"},{"pid":64,"memory_mb":4,"name":"dbus-daemon"}],"disks":[{"mount":"/","type":"overlay","used_percent":17,"status":"ok"},{"mount":"/etc/hosts","type":"ext4","used_percent":17,"status":"ok"}]}
+[exit code 0]
+
+json is valid, status: healthy
+
+$ system_health.sh --cpu
+Health of health-test at 2027-01-01T04:53:58Z: healthy
+CPU:     5% used [ok]
+Load:    0.54 2.27 2.19 (1, 5, 15 min) on 10 cores [ok]
+[exit code 0]
+
+$ system_health.sh --mem
+Health of health-test at 2027-01-01T04:53:58Z: healthy
+Memory:  37% used, 4995 of 7934 MB available [ok]
+Top 5 processes by memory:
+        1     13 MB  systemd
+       27     12 MB  systemd-journal
+       37     11 MB  systemd-resolve
+       66      7 MB  systemd-logind
+      238      4 MB  ps
+[exit code 0]
+
+$ system_health.sh --disk
+Health of health-test at 2027-01-01T04:53:58Z: healthy
+Filesystems:
+   17%  overlay  / [ok]
+   17%  ext4     /etc/hosts [ok]
+[exit code 0]
+
+$ system_health.sh --help
+Usage: system_health.sh [--cpu] [--mem] [--disk] [--json] [--help]
+
+  --cpu    CPU use and load average
+  --mem    memory use and the 5 processes using the most memory
+  --disk   every mounted filesystem
+  --json   print JSON
+  --help   this text
+With none of --cpu, --mem and --disk, everything is shown.
+
+Exit code: 0 healthy, 1 warning, 2 critical, 3 the script itself failed.
+Warning at 80% and critical at 90% for CPU, memory and disks.
+Load per core: warning at 100%, critical at 200%.
+Set HEALTH_LOG to a file to keep a log. It is rotated at 1048576 bytes, keeping 5 old files.
+[exit code 0]
+
+$ system_health.sh --nope
+[exit code 3]
+
+== a real disk filled past the thresholds
+
+$ system_health.sh --disk
+Health of health-test at 2027-01-01T04:53:59Z: warning
+Filesystems:
+   17%  overlay  / [ok]
+   17%  ext4     /etc/hosts [ok]
+   86%  ext4     /mnt/test disk [warning]
+[exit code 1]
+
+$ system_health.sh --disk
+Health of health-test at 2027-01-01T04:53:59Z: critical
+Filesystems:
+   17%  overlay  / [ok]
+   17%  ext4     /etc/hosts [ok]
+   98%  ext4     /mnt/test disk [critical]
+[exit code 2]
+
+json with a space in the mount name: {"mount":"/mnt/test disk","type":"ext4","used_percent":98,"status":"critical"}
+
+== log rotation (tiny size limit, keep 3)
+/tmp/h.log
+/tmp/h.log.1
+/tmp/h.log.2
+/tmp/h.log.3
+2027-01-01T04:53:59Z critical fullest_disk=98% | critical: disk /mnt/test disk is at 98%
+
+== a failing command must not look like a warning
+system_health: failed on line 88
+system_health: failed on line 88
+[exit code 3]
+
+== systemd
+
+$ systemd-analyze verify /etc/systemd/system/system-health.service /etc/systemd/system/system-health.timer
+[exit code 0]
+Created symlink '/etc/systemd/system/timers.target.wants/system-health.timer' → '/etc/systemd/system/system-health.timer'.
+
+$ systemctl start system-health.service
+[exit code 0]
+
+$ systemctl show system-health.service -p Result -p ExecMainStatus
+Result=success
+ExecMainStatus=0
+[exit code 0]
+
+$ systemctl list-timers system-health.timer --no-pager
+NEXT                        LEFT LAST PASSED UNIT                ACTIVATES
+Fri 2027-01-01 04:54:35 UTC  34s -         - system-health.timer system-health.service
+
+1 timers listed.
+Pass --all to see loaded but inactive timers, too.
+[exit code 0]
+
+$ cat /var/log/system-health/system_health.log
+2027-01-01T04:54:01Z healthy cpu=4% load5=2.23 mem=37% fullest_disk=17%
+[exit code 0]
+
+$ journalctl -u system-health.service --no-pager -n 25
+Jan 01 04:54:00 health-test systemd[1]: Starting system-health.service - Check the health of this host...
+Jan 01 04:54:01 health-test system_health.sh[552]: Health of health-test at 2027-01-01T04:54:01Z: healthy
+Jan 01 04:54:01 health-test system_health.sh[552]: CPU:     4% used [ok]
+Jan 01 04:54:01 health-test system_health.sh[552]: Load:    0.50 2.23 2.18 (1, 5, 15 min) on 10 cores [ok]
+Jan 01 04:54:01 health-test system_health.sh[552]: Memory:  37% used, 4989 of 7934 MB available [ok]
+Jan 01 04:54:01 health-test system_health.sh[552]: Top 5 processes by memory:
+Jan 01 04:54:01 health-test system_health.sh[552]:         1     13 MB  systemd
+Jan 01 04:54:01 health-test system_health.sh[552]:        27     12 MB  systemd-journal
+Jan 01 04:54:01 health-test system_health.sh[552]:        37     11 MB  systemd-resolve
+Jan 01 04:54:01 health-test system_health.sh[552]:        66      7 MB  systemd-logind
+Jan 01 04:54:01 health-test system_health.sh[552]:       551      6 MB  systemctl
+Jan 01 04:54:01 health-test system_health.sh[552]: Filesystems:
+Jan 01 04:54:01 health-test system_health.sh[552]:    17%  overlay  / [ok]
+Jan 01 04:54:01 health-test system_health.sh[552]:    17%  ext4     /etc/hosts [ok]
+Jan 01 04:54:01 health-test systemd[1]: system-health.service: Deactivated successfully.
+Jan 01 04:54:01 health-test systemd[1]: Finished system-health.service - Check the health of this host.
+[exit code 0]
+
+== the timer firing on its own
+NEXT                            LEFT LAST                        PASSED UNIT                ACTIVATES
+Fri 2027-01-01 04:59:45 UTC 4min 50s Fri 2027-01-01 04:54:45 UTC 9s ago system-health.timer system-health.service
+
+1 timers listed.
+Pass --all to see loaded but inactive timers, too.
+2027-01-01T04:54:01Z healthy cpu=4% load5=2.23 mem=37% fullest_disk=17%
+2027-01-01T04:54:46Z healthy cpu=4% load5=1.93 mem=37% fullest_disk=17%
