@@ -6,7 +6,7 @@ A small Node.js service taken from source code to a tested, scanned, deployed an
 [Deployment and rollback](#deployment-and-rollback-strategy) · [Security](#security-considerations) ·
 [Secrets](#required-secrets-and-variables) · [Monitoring](#monitoring) ·
 [Kubernetes](#kubernetes-rolling-update) · [EKS](#changes-for-eks) · [Cost](#monthly-aws-cost-estimate) ·
-[Improvements](#what-i-would-improve-with-more-time) · [Use of AI](#use-of-ai)
+[Improvements](#what-i-would-improve-with-more-time)
 
 | Endpoint | Returns |
 |---|---|
@@ -481,13 +481,3 @@ by using private endpoints, which cost more than they save at this size.
    on the servers.
 6. Scan the arm64 image and sign images.
 7. Apply staging and promote the same image from staging to production.
-
-## Use of AI
-
-I used Claude Code (Anthropic) throughout. It wrote the code, configuration and documentation,
-ran the commands and collected the evidence. I set the requirements and main decisions, approved
-the plan for each task, made choices such as running monitoring on a second server, and reviewed
-and merged the pull requests.
-
-The logs and screenshots in `docs/evidence/` come from real runs. Testing also turned up mistakes
-that are fixed in the history, for example every app log line being collected twice.
