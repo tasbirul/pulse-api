@@ -72,7 +72,7 @@ Then create the servers:
 
 ```sh
 cd infra/app
-cp backend.hcl.example backend.hcl backend.hcl   # then put in your state bucket name
+cp backend.hcl.example backend.hcl   # then put in your state bucket name
 terraform init -reconfigure -backend-config=backend.hcl -backend-config=production.s3.tfbackend
 terraform plan -var-file=production.tfvars
 terraform apply -var-file=production.tfvars
