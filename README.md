@@ -82,7 +82,38 @@ which lets in the app server alone, and the traffic between the servers is not e
 
 [Results from the live servers](docs/evidence/monitoring-on-ec2.log).
 
-Run steps for Kubernetes and the health script are not done yet.
+### Kubernetes (minikube)
+
+```sh
+minikube start
+minikube addons enable ingress
+minikube addons enable metrics-server
+
+# Build the image and copy it into the cluster, so no registry login is needed.
+docker build -t pulse-api:local .
+minikube image load pulse-api:local
+
+# The namespace first, then the certificate Secret, which is never committed.
+kubectl apply -f k8s/namespace.yml
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=pulse-api.local \
+  -addext subjectAltName=DNS:pulse-api.local -keyout /tmp/tls.key -out /tmp/tls.crt
+kubectl -n pulse-api create secret tls pulse-api-tls --cert=/tmp/tls.crt --key=/tmp/tls.key
+rm /tmp/tls.key /tmp/tls.crt
+
+kubectl apply -f k8s/
+kubectl -n pulse-api rollout status deployment/pulse-api
+```
+
+With Docker Desktop, reach the Ingress through a port-forward, and leave it running:
+
+```sh
+kubectl -n ingress-nginx port-forward service/ingress-nginx-controller 8443:443
+curl -k --resolve pulse-api.local:8443:127.0.0.1 https://pulse-api.local:8443/
+```
+
+`-k` is needed because the certificate is self-signed.
+
+Run steps for the health script are not done yet.
 
 ## Architecture
 
@@ -234,7 +265,27 @@ pinned, sit on a network with no route outside, and publish no ports.
 
 ## Kubernetes rolling update
 
-Not done yet.
+The Deployment in `k8s/` runs 2 replicas with `maxUnavailable: 0`, so an old pod is removed only
+after its replacement is ready. A 5-second `preStop` pause gives the Ingress time to stop sending
+to a pod before the app gets SIGTERM.
+
+```sh
+kubectl -n pulse-api set image deployment/pulse-api app=pulse-api:<new tag>
+kubectl -n pulse-api rollout status deployment/pulse-api
+kubectl -n pulse-api rollout undo deployment/pulse-api      # go back
+```
+
+Run on minikube on 1 January 2027, updating from version 1.0.0 to 1.0.1 and then undoing it, with
+requests going through the Ingress the whole time:
+**587 requests, all answered with 200** (362 by 1.0.0, 225 by 1.0.1).
+[Full output](docs/evidence/k8s-rolling-update.log). The 1.0.1 image was built only for this test,
+with nothing changed but the version number.
+
+The HorizontalPodAutoscaler adds pods (2 to 5) when average CPU passes 70% of the request. Under
+load it went from 2 to 4 pods: [output](docs/evidence/k8s-hpa.log).
+
+Each pod runs as a non-root user with a read-only filesystem, no Linux capabilities and no
+Kubernetes API token.
 
 ## Changes for EKS
 
