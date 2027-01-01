@@ -1,0 +1,27 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: pulse-api
+  namespace: pulse-api
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+spec:
+  # The class that minikube's ingress add-on creates.
+  ingressClassName: nginx
+  # Created by command, never committed:
+  # kubectl -n pulse-api create secret tls pulse-api-tls --cert=... --key=...
+  tls:
+    - hosts:
+        - pulse-api.local
+      secretName: pulse-api-tls
+  rules:
+    - host: pulse-api.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: pulse-api
+                port:
+                  number: 80
