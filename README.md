@@ -34,6 +34,13 @@ state on AWS. The service is deliberately simple. The work is in everything arou
 
 ## Architecture
 
+![pulse-api production architecture on AWS: delivery, live traffic, monitoring and operator access](docs/evidence/architecture.svg)
+
+Alloy sends to the monitoring server over private IP addresses.
+
+<details>
+<summary>The same architecture as a text diagram</summary>
+
 ```mermaid
 flowchart TB
   dev[Developer] -->|pull request, merge| gh[GitHub Actions]
@@ -71,7 +78,7 @@ flowchart TB
   me -->|SSM port forwarding| graf
 ```
 
-Alloy sends to the monitoring server over private IP addresses.
+</details>
 
 ## Technology
 
