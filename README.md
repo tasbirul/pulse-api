@@ -1,93 +1,128 @@
 # pulse-api
 
-A small Node.js service taken from source code to a tested, scanned, deployed and monitored state.
+[![Release](https://github.com/tasbirul/pulse-api/actions/workflows/release.yml/badge.svg)](https://github.com/tasbirul/pulse-api/actions/workflows/release.yml)
 
-**Contents:** [Run steps](#run-steps) · [Architecture](#architecture) · [Design decisions](#design-decisions) ·
-[Deployment and rollback](#deployment-and-rollback-strategy) · [Security](#security-considerations) ·
-[Secrets](#required-secrets-and-variables) · [Monitoring](#monitoring) ·
-[Kubernetes](#kubernetes-rolling-update) · [EKS](#changes-for-eks) · [Cost](#monthly-aws-cost-estimate) ·
-[Improvements](#what-i-would-improve-with-more-time)
+A small Node.js service, taken from source code to a tested, scanned, deployed and monitored
+state on AWS. The service is deliberately simple. The work is in everything around it.
+
+## Highlights
+
+- **Gated pipeline:** lint, tests with a 90% coverage gate, image build and Trivy scan before anything is published.
+- **No stored cloud keys and no SSH:** GitHub Actions signs in with OIDC and deploys through SSM.
+- **Safe releases:** each new image is tested before the switch, and rolled back if it is unhealthy.
+- **Infrastructure as code:** Terraform for the registry, IAM, servers and logs, with remote locked state.
+- **Observability:** Prometheus, Grafana, Loki, Alloy, Node Exporter and cAdvisor, with dashboards and alerts as files.
+- **Kubernetes:** a rolling update and rollback under traffic, 587 requests with no failures.
+
+## Contents
+
+- [Architecture](#architecture)
+- [Technology](#technology)
+- [API](#api)
+- [Getting started](#getting-started)
+- [AWS deployment](#aws-deployment)
+- [CI/CD pipeline](#cicd-pipeline)
+- [Deployment and rollback strategy](#deployment-and-rollback-strategy)
+- [Observability](#observability)
+- [Kubernetes rolling update](#kubernetes-rolling-update)
+- [Security considerations](#security-considerations)
+- [Required secrets and variables](#required-secrets-and-variables)
+- [Design decisions](#design-decisions)
+- [Monthly AWS cost estimate](#monthly-aws-cost-estimate)
+- [Changes for EKS](#changes-for-eks)
+- [What I would improve with more time](#what-i-would-improve-with-more-time)
+
+## Architecture
+
+```mermaid
+flowchart TB
+  dev[Developer] -->|pull request, merge| gh[GitHub Actions]
+  users[Users]
+  me[Operator]
+
+  subgraph aws[AWS, ap-southeast-2]
+    ecr[(Amazon ECR)]
+    subgraph a[App server t4g.micro]
+      app[pulse-api container]
+      ne[Node Exporter]
+      ca[cAdvisor]
+      alloy[Grafana Alloy]
+    end
+    cw[(CloudWatch Logs)]
+    subgraph m[Monitoring t4g.small]
+      prom[Prometheus]
+      loki[Loki]
+      graf[Grafana]
+    end
+  end
+
+  gh -->|OIDC, push image| ecr
+  gh -->|SSM Run Command| app
+  ecr -->|pull| app
+  users -->|HTTP 8080| app
+  app -->|logs| cw
+  alloy -->|scrapes| app
+  alloy -->|scrapes| ne
+  alloy -->|scrapes| ca
+  alloy -->|metrics| prom
+  alloy -->|logs| loki
+  graf -->|queries| prom
+  graf -->|queries| loki
+  me -->|SSM port forwarding| graf
+```
+
+Alloy sends to the monitoring server over private IP addresses.
+
+## Technology
+
+| Area | Used |
+|---|---|
+| Application | Node.js 26, Express 5, pino, `@prometheus-io/client` |
+| Container | Docker multi-stage build on Alpine, Docker Compose |
+| CI/CD | GitHub Actions, Trivy, hadolint, shellcheck |
+| Cloud | AWS EC2 (Graviton), ECR, IAM, SSM, CloudWatch Logs, S3 |
+| Infrastructure as code | Terraform 1.17 |
+| Orchestration | Kubernetes on minikube |
+| Observability | Prometheus, Grafana, Loki, Grafana Alloy, Node Exporter, cAdvisor |
+
+### Repository layout
+
+```text
+app/                    service source and tests
+.github/workflows/      pull request checks, release and deploy
+infra/bootstrap/        state bucket, image repository, GitHub role
+infra/app/              servers, security groups, roles, logs
+k8s/                    Kubernetes manifests
+monitoring/             Prometheus, Loki, Alloy and Grafana settings
+scripts/                deploy scripts and the health check
+docs/evidence/          logs and screenshots from real runs
+```
+
+## API
 
 | Endpoint | Returns |
 |---|---|
-| `GET /` | message, status and app version |
+| `GET /` | `{"message":"Hello from DevOps Task!","status":"running","version":"1.0.0"}` |
 | `GET /health` | `{"status":"ok"}`; used for liveness and readiness |
 | `GET /metrics` | request count, error count and a latency histogram |
 | `GET /debug/error` | a deliberate 500, only when `ENABLE_DEBUG_ROUTES=true` (off by default) |
 
-Settings come from `PORT`, `LOG_LEVEL`, `APP_ENV` and `ENABLE_DEBUG_ROUTES`. Logs are JSON on stdout.
+Settings come from environment variables, [listed below](#settings-that-are-not-secret). Logs are
+JSON on stdout. On `SIGTERM` the service finishes open requests, then exits.
 
-## Run steps
+## Getting started
 
-### Tests
+Requirements: Docker. The tests also need Node.js 26 (see `.nvmrc`), and the Kubernetes steps need
+minikube, kubectl and openssl.
 
-Needs Node.js 26 (see `.nvmrc`).
-
-```sh
-cd app
-npm ci
-npm run lint
-npm test          # fails below 90% line coverage
-```
-
-Pull requests run the same, plus hadolint, shellcheck, checks of the Compose, Prometheus and
-Terraform files, an image build and a Trivy scan. A CRITICAL finding fails the run.
-
-### Container image
-
-```sh
-docker build -t pulse-api:local .
-docker run --rm -p 8080:8080 pulse-api:local
-curl http://localhost:8080/health
-```
-
-Image size, built on 31 December 2026:
-
-| Platform | On disk | Compressed |
-|---|---|---|
-| linux/arm64 | 275 MB | 71 MB |
-| linux/amd64 | 269 MB | 66 MB |
-
-### AWS infrastructure
-
-`infra/bootstrap` (state bucket, image repository, GitHub role) is applied once. `infra/app`
-creates the servers: `production` has an app server and a monitoring server, `staging` only
-an app server. Neither has port 22 open.
-
-**First time only, for a new AWS account and repository.** Set `github_subject_prefix` in
-`infra/bootstrap/variables.tf` to your repository (the command to read it is in that file).
-The state bucket does not exist yet, so start with local state:
-
-```sh
-cd infra/bootstrap
-mv backend.tf backend.tf.off
-terraform init && terraform apply
-mv backend.tf.off backend.tf
-cp backend.hcl.example backend.hcl   # put in the state_bucket output
-terraform init -migrate-state -backend-config=backend.hcl
-gh secret set AWS_ROLE_ARN --body "$(terraform output -raw github_actions_role_arn)"
-```
-
-Then create the servers:
-
-```sh
-cd infra/app
-cp backend.hcl.example backend.hcl   # then put in your state bucket name
-terraform init -reconfigure -backend-config=backend.hcl -backend-config=production.s3.tfbackend
-terraform plan -var-file=production.tfvars
-terraform apply -var-file=production.tfvars
-```
-
-A push to `main` then deploys the app. A Git tag such as `v1.0.0`, matching the version in
-`app/package.json`, gives that commit's image a version tag without rebuilding it.
-
-### App with Docker Compose
+### Run the service
 
 ```sh
 docker compose up --build -d        # the app on http://localhost:8080
+curl http://localhost:8080/health
 ```
 
-### App with monitoring
+### Run it with monitoring
 
 ```sh
 cp .env.example .env                # then set your own Grafana password
@@ -97,36 +132,28 @@ docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up --build
 Grafana is on http://localhost:3000. Prometheus, Loki, Alloy, Node Exporter and cAdvisor
 publish no ports. Prometheus and Loki keep 7 days of data.
 
-### Monitoring on the servers
-
-Production uses two servers. Alloy, Node Exporter and cAdvisor run beside the app and send over
-private IPs to Prometheus, Loki and Grafana on the monitoring server.
+### Tests
 
 ```sh
-scripts/deploy-monitoring.sh        # the current commit, which must be pushed; needs AWS CLI and jq
+cd app
+npm ci
+npm run lint
+npm test          # fails below 90% line coverage
 ```
 
-It works through SSM. Each server downloads that commit from this public repository and takes its
-settings from `docker-compose.monitoring.yml`, with the differences in
-`monitoring/compose.server.yml` and `monitoring/compose.agents.yml`. Merging to `main` deploys
-only the app, so run the script again after changing anything under `monitoring/`.
-
-Grafana has no public port. Open it through SSM, then go to http://localhost:3001. This needs the
-AWS Session Manager plugin; these two commands have not been run yet.
+### Container image
 
 ```sh
-aws ssm start-session --region ap-southeast-2 --target <monitoring instance id> \
-  --document-name AWS-StartPortForwardingSession \
-  --parameters portNumber=3000,localPortNumber=3001
-# The user is admin. The password was made on the server:
-aws ssm start-session --region ap-southeast-2 --target <monitoring instance id>
-sudo cat /opt/pulse-api/.env
+docker build -t pulse-api:local .
+docker run --rm -p 8080:8080 pulse-api:local
 ```
 
-Prometheus (9090) and Loki (3100) have no login. Their only protection is the security group,
-which lets in the app server alone, and the traffic between the servers is not encrypted.
+Image size, built on 31 December 2026:
 
-[Results from the live servers](docs/evidence/monitoring-on-ec2.log).
+| Platform | On disk | Compressed |
+|---|---|---|
+| linux/arm64 | 275 MB | 71 MB |
+| linux/amd64 | 269 MB | 66 MB |
 
 ### Kubernetes (minikube)
 
@@ -193,65 +220,89 @@ shows it.
 [Test results](docs/evidence/health-script.log). It has been tested in a container, not installed
 on the EC2 servers.
 
-## Architecture
+## AWS deployment
 
-```mermaid
-flowchart TB
-  dev[Developer] -->|pull request, merge| gh[GitHub Actions]
-  users[Users]
-  me[Operator]
+### Infrastructure
 
-  subgraph aws[AWS, ap-southeast-2]
-    ecr[(Amazon ECR)]
-    subgraph a[App server t4g.micro]
-      app[pulse-api container]
-      ne[Node Exporter]
-      ca[cAdvisor]
-      alloy[Grafana Alloy]
-    end
-    cw[(CloudWatch Logs)]
-    subgraph m[Monitoring t4g.small]
-      prom[Prometheus]
-      loki[Loki]
-      graf[Grafana]
-    end
-  end
+`infra/bootstrap` (state bucket, image repository, GitHub role) is applied once. `infra/app`
+creates the servers: `production` has an app server and a monitoring server, `staging` only
+an app server. Neither has port 22 open.
 
-  gh -->|OIDC, push image| ecr
-  gh -->|SSM Run Command| app
-  ecr -->|pull| app
-  users -->|HTTP 8080| app
-  app -->|logs| cw
-  alloy -->|scrapes| app
-  alloy -->|scrapes| ne
-  alloy -->|scrapes| ca
-  alloy -->|metrics| prom
-  alloy -->|logs| loki
-  graf -->|queries| prom
-  graf -->|queries| loki
-  me -->|SSM port forwarding| graf
+**First time only, for a new AWS account and repository.** Set `github_subject_prefix` in
+`infra/bootstrap/variables.tf` to your repository (the command to read it is in that file).
+The state bucket does not exist yet, so start with local state:
+
+```sh
+cd infra/bootstrap
+mv backend.tf backend.tf.off
+terraform init && terraform apply
+mv backend.tf.off backend.tf
+cp backend.hcl.example backend.hcl   # put in the state_bucket output
+terraform init -migrate-state -backend-config=backend.hcl
+gh secret set AWS_ROLE_ARN --body "$(terraform output -raw github_actions_role_arn)"
 ```
 
-Alloy sends to the monitoring server over private IP addresses.
+Then create the servers:
 
-## Design decisions
+```sh
+cd infra/app
+cp backend.hcl.example backend.hcl   # then put in your state bucket name
+terraform init -reconfigure -backend-config=backend.hcl -backend-config=production.s3.tfbackend
+terraform plan -var-file=production.tfvars
+terraform apply -var-file=production.tfvars
+```
 
-| Decision | Why | What it costs |
-|---|---|---|
-| Node.js, Express, `@prometheus-io/client`, pino | small and well known; the metrics library replaces the deprecated `prom-client` | |
-| Multi-stage Alpine image, pinned by digest | small, and every build starts from the same bytes | updates must be made by hand |
-| npm removed from the final image | the app never runs it, and its bundled packages had vulnerabilities | no npm inside the container |
-| Immutable ECR tags, one per commit | a tag always means the same image, so rollback is exact | a re-run must skip the push |
-| amd64 and arm64 images | the servers are ARM (cheaper), most laptops and CI runners are not | a slower build |
-| GitHub OIDC and SSM, no SSH | no stored AWS keys, no open port 22 | debugging needs AWS access |
-| One app server, test on a spare port then switch | cheap and easy to follow | about a second of downtime per deploy |
-| Monitoring on its own server | it keeps working when the app server fails, and does not take its memory | a second server to pay for |
-| Alloy pushes to the monitoring server | only the monitoring server accepts connections | a silent agent looks like nothing at all, hence the `TelemetryMissing` alert |
-| Bootstrap stack separate from servers | destroying the servers keeps the images and the state | two Terraform stacks |
-| Prometheus rule files for alerts | versioned and testable in CI | no notifications yet |
-| minikube with a locally loaded image | the cluster needs no registry login | not the same bytes as in ECR |
+A push to `main` then deploys the app. A Git tag such as `v1.0.0`, matching the version in
+`app/package.json`, gives that commit's image a version tag without rebuilding it.
 
-Staging is defined in `staging.tfvars` with its own state key, but has not been applied.
+### Monitoring servers
+
+Production uses two servers. Alloy, Node Exporter and cAdvisor run beside the app and send over
+private IPs to Prometheus, Loki and Grafana on the monitoring server.
+
+```sh
+scripts/deploy-monitoring.sh        # the current commit, which must be pushed; needs AWS CLI and jq
+```
+
+It works through SSM. Each server downloads that commit from this public repository and takes its
+settings from `docker-compose.monitoring.yml`, with the differences in
+`monitoring/compose.server.yml` and `monitoring/compose.agents.yml`. Merging to `main` deploys
+only the app, so run the script again after changing anything under `monitoring/`.
+
+Grafana has no public port. Open it through SSM, then go to http://localhost:3001. This needs the
+AWS Session Manager plugin.
+
+```sh
+MONITORING_ID=$(aws ec2 describe-instances --region ap-southeast-2 \
+  --filters Name=tag:Project,Values=pulse-api Name=tag:Role,Values=monitoring Name=instance-state-name,Values=running \
+  --query 'Reservations[0].Instances[0].InstanceId' --output text)
+
+# Leave this running, then open http://localhost:3001
+aws ssm start-session --region ap-southeast-2 --target "$MONITORING_ID" \
+  --document-name AWS-StartPortForwardingSession \
+  --parameters portNumber=3000,localPortNumber=3001
+
+# In another terminal, set MONITORING_ID again and open a shell on the server.
+# The user is admin; the password was generated there.
+aws ssm start-session --region ap-southeast-2 --target "$MONITORING_ID"
+sudo cat /opt/pulse-api/.env
+```
+
+Prometheus (9090) and Loki (3100) have no login. Their only protection is the security group,
+which lets in the app server alone, and the traffic between the servers is not encrypted.
+
+[Results from the live servers](docs/evidence/monitoring-on-ec2.log).
+
+## CI/CD pipeline
+
+| Trigger | What runs |
+|---|---|
+| Pull request | ESLint, unit tests with coverage, hadolint, shellcheck, the health script, checks of the Compose, Prometheus and Terraform files, image build, Trivy. A CRITICAL finding fails the run |
+| Push to `main` | the same checks, then build and push for `linux/amd64` and `linux/arm64` with layer caching, then deploy |
+| Git tag `v*` | the same checks, then the version tag is added to that commit's image |
+
+Images are tagged with the commit SHA, and tags cannot be overwritten. Re-running the workflow on
+the same commit skips the build. Every action is pinned to a full commit SHA.
 
 ## Deployment and rollback strategy
 
@@ -278,54 +329,7 @@ Evidence from the live server, on 31 December 2026:
 - [app log showing each stop and start](docs/evidence/app-log-during-drill.log)
 - [container state afterwards](docs/evidence/server-after-rollback.log)
 
-## Security considerations
-
-**In place**
-
-- No AWS keys in GitHub. The role can be assumed only from `main` or a `v*` tag of this repository.
-- The GitHub role can push to one image repository and run commands on the production app server only.
-- The app server's role can pull that image, write to its log group and be managed by SSM.
-- No port 22. Instance metadata requires a token, and disks and Terraform state are encrypted.
-- The container runs as a non-root user, read-only, with no Linux capabilities.
-- Actions are pinned to commit SHAs. Trivy blocks CRITICAL findings and also looks for secrets.
-- `main` only accepts pull requests whose checks pass.
-- No secrets or account IDs are committed. The Grafana password is made on the server.
-
-**Open risks**
-
-- The app is plain HTTP, open to the internet on port 8080.
-- **`/metrics` is public too**, on the same port. It shows traffic figures and runtime versions.
-- Anyone who can merge to `main` can run code on the app server: the deploy sends a shell script
-  that runs as root.
-- Alloy and cAdvisor hold the Docker socket, which is root-level control of the host.
-- Prometheus and Loki have no login, and traffic between the servers is not encrypted.
-- Trivy scans the amd64 image only. The arm64 image that production runs is not scanned in CI.
-
-## Required secrets and variables
-
-**Secrets.** None is stored in Git.
-
-| Name | Where it lives | Used by | How to set it |
-|---|---|---|---|
-| `AWS_ROLE_ARN` | GitHub Actions secret | release workflow | `terraform -chdir=infra/bootstrap output -raw github_actions_role_arn` |
-| `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD` | `.env` on your machine | local monitoring stack | copy `.env.example` to `.env` |
-| the same two | `/opt/pulse-api/.env` on the monitoring server | Grafana in production | generated by `deploy-monitoring.sh` on first run |
-| `pulse-api-tls` | Kubernetes Secret | Ingress | created by command, see [Kubernetes](#kubernetes-minikube) |
-
-**Settings that are not secret**
-
-| Name | Default | Used by |
-|---|---|---|
-| `PORT` | 8080 | app |
-| `LOG_LEVEL` | `info` | app |
-| `APP_ENV` | `development`; Compose sets `local` | app, and the `env` label in monitoring |
-| `ENABLE_DEBUG_ROUTES` | `false` | app; turns on `/debug/error` |
-| `bucket`, `region` in `backend.hcl` | none; copy the `.example` file | Terraform state, both stacks |
-
-The AWS region and image repository name are set in the release workflow. It needs no GitHub
-repository variables.
-
-## Monitoring
+## Observability
 
 ### Dashboards
 
@@ -446,7 +450,8 @@ requests going through the Ingress the whole time:
 [Full output](docs/evidence/k8s-rolling-update.log). The 1.0.1 image was built only for this test,
 with nothing changed but the version number.
 
-Output, with the repeated "Waiting" lines and the revision history left out:
+<details>
+<summary>Output, with the repeated "Waiting" lines and the revision history left out</summary>
 
 ```text
 == 04:43:10 rolling update to version 1.0.1
@@ -475,27 +480,81 @@ status 200, version 1.0.1: 225
 total 587
 ```
 
+</details>
+
 The HorizontalPodAutoscaler adds pods (2 to 5) when average CPU passes 70% of the request. Under
 load it went from 2 to 4 pods: [output](docs/evidence/k8s-hpa.log).
 
 Each pod runs as a non-root user with a read-only filesystem, no Linux capabilities and no
 Kubernetes API token.
 
-## Changes for EKS
+## Security considerations
 
-- **Image:** pull from ECR by commit tag instead of `pulse-api:local`, using the node role.
-- **Entry point:** the AWS Load Balancer Controller with an ACM certificate, instead of the minikube
-  ingress add-on and a self-signed Secret. The community `ingress-nginx` project is being retired,
-  so I would not carry it into a new cluster.
-- **Availability:** nodes in at least two zones, topology spread constraints and a PodDisruptionBudget.
-- **Scaling:** install metrics-server; add Karpenter or Cluster Autoscaler for nodes.
-- **Secrets and permissions:** External Secrets with Secrets Manager, and EKS Pod Identity if a pod
-  ever needs AWS access.
-- **Delivery:** replace the SSM step with Helm or Argo CD, and drop `replicas` from the Deployment so
-  applying it does not undo the autoscaler.
-- **Monitoring:** Node Exporter, cAdvisor (built into the kubelet) and Alloy run as DaemonSets, for
-  example from the kube-prometheus-stack chart.
-- **Cost:** the EKS control plane alone is about USD 73 a month, more than twice this whole setup.
+### In place
+
+- No AWS keys in GitHub. The role can be assumed only from `main` or a `v*` tag of this repository.
+- The GitHub role can push to one image repository and run commands on the production app server only.
+- The app server's role can pull that image, write to its log group and be managed by SSM.
+- No port 22. Instance metadata requires a token, and disks and Terraform state are encrypted.
+- The container runs as a non-root user, read-only, with no Linux capabilities.
+- Actions are pinned to commit SHAs. Trivy blocks CRITICAL findings and also looks for secrets.
+- `main` only accepts pull requests whose checks pass.
+- No secrets or account IDs are committed. The Grafana password is made on the server.
+
+### Open risks
+
+- The app is plain HTTP, open to the internet on port 8080.
+- **`/metrics` is public too**, on the same port. It shows traffic figures and runtime versions.
+- Anyone who can merge to `main` can run code on the app server: the deploy sends a shell script
+  that runs as root.
+- Alloy and cAdvisor hold the Docker socket, which is root-level control of the host.
+- Prometheus and Loki have no login, and traffic between the servers is not encrypted.
+- Trivy scans the amd64 image only. The arm64 image that production runs is not scanned in CI.
+
+## Required secrets and variables
+
+### Secrets
+
+None is stored in Git.
+
+| Name | Where it lives | Used by | How to set it |
+|---|---|---|---|
+| `AWS_ROLE_ARN` | GitHub Actions secret | release workflow | `terraform -chdir=infra/bootstrap output -raw github_actions_role_arn` |
+| `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD` | `.env` on your machine | local monitoring stack | copy `.env.example` to `.env` |
+| the same two | `/opt/pulse-api/.env` on the monitoring server | Grafana in production | generated by `deploy-monitoring.sh` on first run |
+| `pulse-api-tls` | Kubernetes Secret | Ingress | created by command, see [Kubernetes](#kubernetes-minikube) |
+
+### Settings that are not secret
+
+| Name | Default | Used by |
+|---|---|---|
+| `PORT` | 8080 | app |
+| `LOG_LEVEL` | `info` | app |
+| `APP_ENV` | `development`; Compose sets `local` | app, and the `env` label in monitoring |
+| `ENABLE_DEBUG_ROUTES` | `false` | app; turns on `/debug/error` |
+| `bucket`, `region` in `backend.hcl` | none; copy the `.example` file | Terraform state, both stacks |
+
+The AWS region and image repository name are set in the release workflow. It needs no GitHub
+repository variables.
+
+## Design decisions
+
+| Decision | Why | What it costs |
+|---|---|---|
+| Node.js, Express, `@prometheus-io/client`, pino | small and well known; the metrics library replaces the deprecated `prom-client` | |
+| Multi-stage Alpine image, pinned by digest | small, and every build starts from the same bytes | updates must be made by hand |
+| npm removed from the final image | the app never runs it, and its bundled packages had vulnerabilities | no npm inside the container |
+| Immutable ECR tags, one per commit | a tag always means the same image, so rollback is exact | a re-run must skip the push |
+| amd64 and arm64 images | the servers are ARM (cheaper), most laptops and CI runners are not | a slower build |
+| GitHub OIDC and SSM, no SSH | no stored AWS keys, no open port 22 | debugging needs AWS access |
+| One app server, test on a spare port then switch | cheap and easy to follow | about a second of downtime per deploy |
+| Monitoring on its own server | it keeps working when the app server fails, and does not take its memory | a second server to pay for |
+| Alloy pushes to the monitoring server | only the monitoring server accepts connections | a silent agent looks like nothing at all, hence the `TelemetryMissing` alert |
+| Bootstrap stack separate from servers | destroying the servers keeps the images and the state | two Terraform stacks |
+| Prometheus rule files for alerts | versioned and testable in CI | no notifications yet |
+| minikube with a locally loaded image | the cluster needs no registry login | not the same bytes as in ECR |
+
+Staging is defined in `staging.tfvars` with its own state key, but has not been applied.
 
 ## Monthly AWS cost estimate
 
@@ -515,6 +574,22 @@ in USD and before tax. This is an estimate, not a bill.
 Staging, if applied and left running, would add about 12. To save money: stop the servers when
 they are not needed (disks are still charged), or remove the monitoring server's public address
 by using private endpoints, which cost more than they save at this size.
+
+## Changes for EKS
+
+- **Image:** pull from ECR by commit tag instead of `pulse-api:local`, using the node role.
+- **Entry point:** the AWS Load Balancer Controller with an ACM certificate, instead of the minikube
+  ingress add-on and a self-signed Secret. The community `ingress-nginx` project is being retired,
+  so I would not carry it into a new cluster.
+- **Availability:** nodes in at least two zones, topology spread constraints and a PodDisruptionBudget.
+- **Scaling:** install metrics-server; add Karpenter or Cluster Autoscaler for nodes.
+- **Secrets and permissions:** External Secrets with Secrets Manager, and EKS Pod Identity if a pod
+  ever needs AWS access.
+- **Delivery:** replace the SSM step with Helm or Argo CD, and drop `replicas` from the Deployment so
+  applying it does not undo the autoscaler.
+- **Monitoring:** Node Exporter, cAdvisor (built into the kubelet) and Alloy run as DaemonSets, for
+  example from the kube-prometheus-stack chart.
+- **Cost:** the EKS control plane alone is about USD 73 a month, more than twice this whole setup.
 
 ## What I would improve with more time
 
