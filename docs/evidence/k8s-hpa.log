@@ -1,0 +1,21 @@
+Autoscaling on minikube, 01 January 2027. 8 clients call through the ingress without pausing. Times are UTC.
+04:47:28 before load
+NAME        REFERENCE              TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+pulse-api   Deployment/pulse-api   cpu: 66%/70%   2         5         2          13h
+04:47:43 under load
+pulse-api   Deployment/pulse-api   cpu: 66%/70%   2     5     2     13h
+04:47:58 under load
+pulse-api   Deployment/pulse-api   cpu: 66%/70%   2     5     2     13h
+04:48:13 under load
+pulse-api   Deployment/pulse-api   cpu: 66%/70%   2     5     2     13h
+04:48:29 under load
+pulse-api   Deployment/pulse-api   cpu: 285%/70%   2     5     2     13h
+
+$ kubectl -n pulse-api get pods
+NAME                        READY   STATUS    RESTARTS   AGE
+pulse-api-f5bfcdd49-5ns7n   1/1     Running   0          4m45s
+pulse-api-f5bfcdd49-7bg5q   1/1     Running   0          11s
+pulse-api-f5bfcdd49-84c7q   1/1     Running   0          11s
+pulse-api-f5bfcdd49-mw5zq   1/1     Running   0          4m51s
+
+  Normal   SuccessfulRescale             11s                   horizontal-pod-autoscaler  New size: 4; reason: cpu resource utilization (percentage of request) above target

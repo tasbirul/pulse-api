@@ -1,0 +1,70 @@
+Rolling update and rollback on minikube, 01 January 2027, with requests running through the ingress. Times are UTC.
+
+$ kubectl -n pulse-api get pods
+NAME                        READY   STATUS    RESTARTS   AGE
+pulse-api-f5bfcdd49-n48mp   1/1     Running   0          35s
+pulse-api-f5bfcdd49-v669s   1/1     Running   0          41s
+
+== 04:43:10 rolling update to version 1.0.1
+
+$ kubectl -n pulse-api set image deployment/pulse-api app=pulse-api:local-v2
+deployment.apps/pulse-api image updated
+
+$ kubectl -n pulse-api rollout status deployment/pulse-api --timeout=120s
+Waiting for deployment "pulse-api" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "pulse-api" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "pulse-api" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "pulse-api" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "pulse-api" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "pulse-api" rollout to finish: 1 old replicas are pending termination...
+deployment "pulse-api" successfully rolled out
+
+$ kubectl -n pulse-api get pods
+NAME                         READY   STATUS    RESTARTS   AGE
+pulse-api-56b5bf657d-7wk6f   1/1     Running   0          28s
+pulse-api-56b5bf657d-wq6t5   1/1     Running   0          21s
+
+$ kubectl -n pulse-api rollout history deployment/pulse-api
+deployment.apps/pulse-api 
+REVISION  CHANGE-CAUSE
+1         <none>
+4         <none>
+5         <none>
+
+
+== 04:43:38 rollback
+
+$ kubectl -n pulse-api rollout undo deployment/pulse-api
+deployment.apps/pulse-api rolled back
+
+$ kubectl -n pulse-api rollout status deployment/pulse-api --timeout=120s
+Waiting for deployment "pulse-api" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "pulse-api" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "pulse-api" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "pulse-api" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "pulse-api" rollout to finish: 1 old replicas are pending termination...
+Waiting for deployment "pulse-api" rollout to finish: 1 old replicas are pending termination...
+deployment "pulse-api" successfully rolled out
+
+$ kubectl -n pulse-api get pods
+NAME                        READY   STATUS    RESTARTS   AGE
+pulse-api-f5bfcdd49-5ns7n   1/1     Running   0          21s
+pulse-api-f5bfcdd49-mw5zq   1/1     Running   0          27s
+
+$ kubectl -n pulse-api rollout history deployment/pulse-api
+deployment.apps/pulse-api 
+REVISION  CHANGE-CAUSE
+1         <none>
+5         <none>
+6         <none>
+
+
+== 04:44:05 end
+
+== Requests during both rollouts (about 8 a second)
+status 200, version 1.0.0: 362
+status 200, version 1.0.1: 225
+total 587
+version changes seen (a few while old and new pods both serve):
+64
+version 1.0.1 answered from 04:43:17.978 to 04:43:51.666
