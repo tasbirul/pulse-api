@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pulse-api-config
+  namespace: pulse-api
+data:
+  PORT: "8080"
+  APP_ENV: "kubernetes"
+  LOG_LEVEL: "info"
+  # Off by default; only enabled for the error-spike walkthrough.
+  ENABLE_DEBUG_ROUTES: "false"
