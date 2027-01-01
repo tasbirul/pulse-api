@@ -1,0 +1,12 @@
+[Unit]
+Description=Check the health of this host
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/system_health.sh
+Environment=HEALTH_LOG=/var/log/system-health/system_health.log
+# A warning is a finished check. Critical (2) and a broken script (3) mark the unit failed.
+SuccessExitStatus=1
+# Reading these figures needs no root, so run as a temporary user with its own log folder.
+DynamicUser=yes
+LogsDirectory=system-health
